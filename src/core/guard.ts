@@ -68,9 +68,11 @@ const MOBILE_RUN: RegExp[] = [
  * next shell separator so each invocation in a chain is judged on its own.
  * Command position also covers the command after `--` (`mic-lock with x --`),
  * inside `bash -c '…'`, and behind wrappers such as `time`/`nohup`/`timeout N`.
+ * A quote counts as command position only right after `-c`: elsewhere it
+ * opens an argument (`grep "gradle|lint"`), not a command.
  */
 const GRADLE =
-  /(?:^|[\n;&|('"]|&&|\|\||\s--)\s*(?:sudo\s+)?(?:(?:time|nohup|nice|caffeinate|env|exec|command)\s+(?:-\S+\s+)*|timeout\s+\S+\s+|\w+=\S+\s+)*(?:\S*\/)?gradlew?(?:\.bat)?(?=\s|$|[;&|)'"])([^\n;&|)'"]*)/g;
+  /(?:^|[\n;&|(]|&&|\|\||\s--|-c\s+['"])\s*(?:sudo\s+)?(?:(?:time|nohup|nice|caffeinate|env|exec|command)\s+(?:-\S+\s+)*|timeout\s+\S+\s+|\w+=\S+\s+)*(?:\S*\/)?gradlew?(?:\.bat)?(?=\s|$|[;&|)'"])([^\n;&|)'"]*)/g;
 /** Gradle flags that never run a build (they only talk to / about the daemon). */
 const GRADLE_READONLY_ARGS = new Set(["--stop", "--status", "--version", "-v", "--help", "-h", "-?"]);
 

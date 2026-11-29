@@ -142,6 +142,10 @@ describe("guard: Gradle build lock", () => {
     allow("ls ~/.gradle/caches");
     allow("cat app/build.gradle.kts");
     allow("grep -r gradlew docs/");
+    allow('mic-lock list | grep -E "gradle|resource"');
+    allow("grep -E 'gradlew|lint' notes.md");
+    allow('echo "gradle build is slow"');
+    allow('git commit -m "gradle: bump AGP"');
   });
 
   it("allows a build wrapped in the build lock", () => {
