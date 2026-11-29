@@ -216,13 +216,30 @@ mic-lock release emulator-5554
 mic-lock with emulator-5554 -- mic-lock with gradle -- ./gradlew connectedCheck
 ```
 
+**How many builds at once is sized to the machine.** The first time the `gradle` lock is
+taken, mic-lock creates it with one slot per 8 CPU cores *and* per 12 GB of RAM,
+whichever is scarcer, between 1 and 4. A typical Android build keeps about 8 cores busy,
+and its Gradle daemon, Kotlin daemon and test/lint workers take 8–12 GB between them.
+
+| Machine | Builds at once |
+|---|---|
+| 8–12 cores, 8–36 GB (most laptops) | 1 |
+| 16 cores, 32–64 GB | 2 |
+| 24 cores, 128 GB | 3 |
+| 32+ cores, 128+ GB | 4 (the auto maximum) |
+
 Tuning:
 
 | Setting | Effect |
 |---|---|
-| `mic-lock config register gradle --kind semaphore --capacity 2` | allow 2 builds at once on a bigger machine (default: one) |
+| `MIC_LOCK_BUILD_CAPACITY=<n>` | use `n` slots instead of the detected number (no upper limit) |
+| `mic-lock config register gradle --kind semaphore --capacity <n>` | fix the slot count up front; a registered lock is never resized |
 | `MIC_LOCK_BUILD_RESOURCE=<name>` | use a different lock name than `gradle` |
 | `MIC_LOCK_BUILD_LOCK=off` | stop gating Gradle builds (device gating is unaffected) |
+
+The slot count is chosen once, when the lock is created, so it never changes under a
+running build. If you change hardware, or a `gradle` lock exists from an older
+mic-lock, re-register it with the size you want.
 
 The guard only sees commands an agent types. A build started by a script it runs
 (`./ci.sh`) or by your IDE isn't gated.

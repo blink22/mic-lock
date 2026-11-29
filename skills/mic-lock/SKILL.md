@@ -121,7 +121,9 @@ mic-lock release gradle
 
 Prefer `with` for builds: it frees the lock the moment the build ends, while a
 held `gradle` lock blocks every other agent's build until you release it.
-`./gradlew --stop`/`--status`/`--version` need no lock.
+`./gradlew --stop`/`--status`/`--version` need no lock. On a big machine the
+`gradle` lock has several slots (sized from its cores and RAM), so a few builds
+may run at once. You don't need to pick a number; just wrap the build.
 
 **Device task through Gradle** (`installDebug`, `connectedCheck`): it needs
 both locks. **Take the device first, then `gradle`**, every time; one order for

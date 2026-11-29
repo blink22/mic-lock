@@ -5,6 +5,8 @@ import { notify } from "../events/notify.js";
 import { formatDuration } from "../util/time.js";
 import { resourcePaths } from "../core/paths.js";
 import type { AcquireOptions } from "../core/lock.js";
+import { withBuildShape } from "../core/buildcap.js";
+import { buildResourceName } from "./guard.js";
 
 interface AcquireCliOptions {
   wait?: boolean;
@@ -31,6 +33,8 @@ export async function acquireAction(
   if (options.ttl) opts.ttlMs = Math.round(Number(options.ttl) * 1000);
   if (options.capacity) opts.capacity = Number(options.capacity);
   if (options.devices && options.devices.length > 0) opts.deviceIds = options.devices;
+  // The shared build lock is sized for this machine when first created.
+  Object.assign(opts, withBuildShape(resource, buildResourceName(), opts));
 
   let watcher: ResourceWatcher | undefined;
   if (opts.wait) {
