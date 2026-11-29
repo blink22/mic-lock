@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { evaluateGuard } from "../../src/core/guard.js";
-import { worktreeHasActiveHold } from "../../src/commands/guard.js";
+import { buildLockEnabled, buildResourceName, worktreeHasActiveHold } from "../../src/commands/guard.js";
 import { LockEngine } from "../../src/core/lock.js";
 import { FakeClock } from "../../src/util/time.js";
 import { DEFAULT_TUNABLES } from "../../src/core/tunables.js";
@@ -67,7 +67,6 @@ describe("guard: allows safe / coordinated commands", () => {
   });
   it("allows non-device commands", () => {
     allow("echo hello");
-    allow("./gradlew test"); // JVM unit tests, no device
     allow("npm run build");
     allow("git commit -m x");
     allow("cat adbkey.pub"); // 'adb' only as a substring, not the command
@@ -107,6 +106,129 @@ describe("guard: lock-aware session (deps.hasActiveHold)", () => {
   });
 });
 
+describe("guard: Gradle build lock", () => {
+  it("blocks any unwrapped Gradle build", () => {
+    block("./gradlew test");
+    block("./gradlew assembleStgDebug");
+    block("./gradlew lintDebug :app:lintStgDebug --continue");
+    block("gradle build");
+    block("cd app && ./gradlew testDebugUnitTest");
+    block("JAVA_HOME=/opt/jdk ./gradlew assembleDebug");
+    block("./gradlew"); // bare: runs the default tasks
+    block("./gradlew --stop && ./gradlew assembleDebug"); // second one builds
+    block("bash -c './gradlew test'");
+    block('sh -c "cd app && ./gradlew lint"');
+    block("time ./gradlew assembleDebug");
+    block("nohup ./gradlew assembleDebug &");
+    block("timeout 600 ./gradlew test");
+  });
+
+  it("says what to do in the build message", () => {
+    const r = evaluateGuard("Bash", "./gradlew test");
+    expect(r.reason).toContain("mic-lock with gradle");
+    expect(r.reason).toContain("Gradle daemon");
+  });
+
+  it("allows daemon-only Gradle commands", () => {
+    allow("./gradlew --stop");
+    allow("./gradlew --status");
+    allow("./gradlew --version");
+    allow("gradle -v");
+    allow("bash -c './gradlew --stop'");
+  });
+
+  it("does not mistake gradle in a path or argument for a build", () => {
+    allow("cat gradle/libs.versions.toml");
+    allow("ls ~/.gradle/caches");
+    allow("cat app/build.gradle.kts");
+    allow("grep -r gradlew docs/");
+  });
+
+  it("allows a build wrapped in the build lock", () => {
+    allow("mic-lock with gradle -- ./gradlew test");
+    allow('mlk with gradle --owner "PR-12 tests" -- ./gradlew testDebugUnitTest');
+    allow("mic-lock with --owner x gradle -- ./gradlew assembleDebug");
+    allow("mic-lock with gradle --ttl=600 -- ./gradlew lint");
+    allow("mlk acquire gradle --wait && ./gradlew assembleDebug");
+  });
+
+  it("does not let a device lock stand in for the build lock", () => {
+    block("mic-lock with emulator-5554 -- ./gradlew test");
+    expect(evaluateGuard("Bash", "./gradlew test", { hasActiveHold: (n) => n === "device" }).block).toBe(true);
+  });
+
+  it("does not let a non-locking mic-lock subcommand satisfy anything", () => {
+    block("mlk status && ./gradlew test");
+    block("mic-lock release gradle && ./gradlew test");
+  });
+
+  it("allows a build while the worktree holds the build lock", () => {
+    expect(evaluateGuard("Bash", "./gradlew test", { hasActiveHold: (n) => n === "build" }).block).toBe(false);
+  });
+
+  it("honours a renamed build resource", () => {
+    const deps = { buildResource: "android-build" };
+    expect(evaluateGuard("Bash", "mic-lock with android-build -- ./gradlew test", deps).block).toBe(false);
+    expect(evaluateGuard("Bash", "mic-lock with gradle -- ./gradlew test", deps).block).toBe(true);
+    expect(evaluateGuard("Bash", "./gradlew test", deps).reason).toContain("mic-lock with android-build");
+  });
+
+  it("can be switched off, leaving device gating alone", () => {
+    const off = { buildLock: false };
+    expect(evaluateGuard("Bash", "./gradlew test", off).block).toBe(false);
+    expect(evaluateGuard("Bash", "./gradlew installDebug", off).block).toBe(true);
+    expect(evaluateGuard("Bash", "mic-lock with emulator-5554 -- ./gradlew installDebug", off).block).toBe(false);
+  });
+});
+
+describe("build lock env settings", () => {
+  it("defaults to a 'gradle' resource, gated", () => {
+    expect(buildResourceName({})).toBe("gradle");
+    expect(buildLockEnabled({})).toBe(true);
+  });
+  it("reads MIC_LOCK_BUILD_RESOURCE", () => {
+    expect(buildResourceName({ MIC_LOCK_BUILD_RESOURCE: "android-build" })).toBe("android-build");
+    expect(buildResourceName({ MIC_LOCK_BUILD_RESOURCE: "  " })).toBe("gradle");
+  });
+  it("turns off for off / 0 / false / no only", () => {
+    for (const v of ["off", "0", "false", "no", "OFF"]) expect(buildLockEnabled({ MIC_LOCK_BUILD_LOCK: v })).toBe(false);
+    for (const v of ["on", "1", "", "yes"]) expect(buildLockEnabled({ MIC_LOCK_BUILD_LOCK: v })).toBe(true);
+  });
+});
+
+describe("guard: Gradle device tasks need both locks", () => {
+  it("blocks with the two-lock message when neither is held", () => {
+    const r = evaluateGuard("Bash", "./gradlew installDebug");
+    expect(r.block).toBe(true);
+    expect(r.reason).toContain("needs two locks");
+    expect(r.reason).toContain("device FIRST");
+  });
+
+  it("blocks when only one of the two is held", () => {
+    block("mic-lock with emulator-5554 -- ./gradlew connectedAndroidTest");
+    block("mic-lock with gradle -- ./gradlew installDebug");
+    expect(evaluateGuard("Bash", "./gradlew installDebug", { hasActiveHold: (n) => n === "device" }).reason).toContain(
+      "this runs a Gradle build",
+    );
+    expect(evaluateGuard("Bash", "./gradlew installDebug", { hasActiveHold: (n) => n === "build" }).reason).toContain(
+      "touches a shared test device",
+    );
+  });
+
+  it("allows nested wrapping or a held device plus a wrapped build", () => {
+    allow("mic-lock with emulator-5554 -- mic-lock with gradle -- ./gradlew connectedAndroidTest");
+    expect(
+      evaluateGuard("Bash", "mic-lock with gradle -- ./gradlew installDebug", {
+        hasActiveHold: (n) => n === "device",
+      }).block,
+    ).toBe(false);
+  });
+
+  it("treats uninstall<Variant> as a device task", () => {
+    expect(evaluateGuard("Bash", "mic-lock with gradle -- ./gradlew uninstallDebug").block).toBe(true);
+  });
+});
+
 describe("worktreeHasActiveHold (engine integration)", () => {
   let dir: string;
   let cleanup: () => void;
@@ -135,6 +257,15 @@ describe("worktreeHasActiveHold (engine integration)", () => {
     expect(worktreeHasActiveHold(engine, "/wt/feature-x")).toBe(true);
     expect(worktreeHasActiveHold(engine, "/wt/other")).toBe(false);
     expect(worktreeHasActiveHold(engine, undefined)).toBe(false);
+  });
+
+  it("tells the build lock apart from device locks via the filter", async () => {
+    await grant("gradle", "/wt/feature-x");
+    const isBuild = (r: string) => r === "gradle";
+    expect(worktreeHasActiveHold(engine, "/wt/feature-x", isBuild)).toBe(true);
+    expect(worktreeHasActiveHold(engine, "/wt/feature-x", (r) => !isBuild(r))).toBe(false);
+    await grant("emulator-5554", "/wt/feature-x");
+    expect(worktreeHasActiveHold(engine, "/wt/feature-x", (r) => !isBuild(r))).toBe(true);
   });
 
   it("is false once the lock is released", async () => {

@@ -1,15 +1,24 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { evaluateGuard } from "../core/guard.js";
+import { DEFAULT_BUILD_RESOURCE, evaluateGuard, type LockNeed } from "../core/guard.js";
 import { LockEngine } from "../core/lock.js";
 import { defaultStateDir } from "../core/paths.js";
 import { resolveWorktree } from "../core/identity.js";
 import { RULE_MARKER, isMicLockHookCommand, type Settings } from "../core/enforcement.js";
 
-/** True if `worktree` currently holds any live, non-stale device lock. */
-export function worktreeHasActiveHold(engine: LockEngine, worktree: string | undefined): boolean {
+/**
+ * True if `worktree` currently holds a live, non-stale lock. With `filter`,
+ * only resources whose name passes it count (used to tell the build lock apart
+ * from device locks).
+ */
+export function worktreeHasActiveHold(
+  engine: LockEngine,
+  worktree: string | undefined,
+  filter?: (resource: string) => boolean,
+): boolean {
   if (!worktree) return false;
   for (const status of engine.allStatuses()) {
+    if (filter && !filter(status.name)) continue;
     for (const h of status.holders) {
       if (h.worktree === worktree && h.live && !h.stale) return true;
     }
@@ -17,13 +26,24 @@ export function worktreeHasActiveHold(engine: LockEngine, worktree: string | und
   return false;
 }
 
-/** Best-effort: does the caller's worktree already hold a device lock? Never throws. */
-function currentWorktreeHoldsLock(cwd: string | undefined): boolean {
+/** Name of the shared Gradle build lock (`$MIC_LOCK_BUILD_RESOURCE`, default `gradle`). */
+export function buildResourceName(env: NodeJS.ProcessEnv = process.env): string {
+  return env.MIC_LOCK_BUILD_RESOURCE?.trim() || DEFAULT_BUILD_RESOURCE;
+}
+
+/** Gradle builds are gated unless `$MIC_LOCK_BUILD_LOCK` is off/0/false/no. */
+export function buildLockEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const v = (env.MIC_LOCK_BUILD_LOCK ?? "").trim().toLowerCase();
+  return !(v === "off" || v === "0" || v === "false" || v === "no");
+}
+
+/** Best-effort: does the caller's worktree already hold this kind of lock? Never throws. */
+function currentWorktreeHoldsLock(cwd: string | undefined, need: LockNeed, buildRes: string): boolean {
   try {
     const worktree = resolveWorktree(cwd ?? process.cwd());
     if (!worktree) return false;
     const engine = new LockEngine({ stateDir: process.env.MIC_LOCK_STATE_DIR || defaultStateDir() });
-    return worktreeHasActiveHold(engine, worktree);
+    return worktreeHasActiveHold(engine, worktree, (r) => (need === "build" ? r === buildRes : r !== buildRes));
   } catch {
     // On any failure, report "no hold" so the guard falls back to blocking —
     // never open the gate because of an internal error.
@@ -71,7 +91,9 @@ export async function guardAction(): Promise<void> {
     process.stdout.write(
       "mic-lock guard: a PreToolUse hook. It reads hook JSON on stdin and exits\n" +
         "0 (allow) or 2 (block). Install it with `mic-lock setup`.\n" +
-        "Set MIC_LOCK_ENFORCE=scoped to enforce only in repos that ran `setup --project`.\n",
+        "Set MIC_LOCK_ENFORCE=scoped to enforce only in repos that ran `setup --project`.\n" +
+        "Gradle builds take the shared `gradle` lock; rename it with MIC_LOCK_BUILD_RESOURCE,\n" +
+        "or stop gating builds with MIC_LOCK_BUILD_LOCK=off.\n",
     );
     return;
   }
@@ -83,8 +105,11 @@ export async function guardAction(): Promise<void> {
   } catch {
     process.exit(0); // never block on malformed input
   }
+  const buildResource = buildResourceName();
   const decision = evaluateGuard(data.tool_name, data.tool_input?.command ?? "", {
-    hasActiveHold: () => currentWorktreeHoldsLock(data.cwd),
+    hasActiveHold: (need) => currentWorktreeHoldsLock(data.cwd, need, buildResource),
+    buildResource,
+    buildLock: buildLockEnabled(),
   });
   if (decision.block) {
     if (enforceScoped() && !currentProjectParticipates(data.cwd)) {
