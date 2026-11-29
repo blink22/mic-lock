@@ -7,8 +7,11 @@ description: >-
   instrumented/e2e/UI tests, or booting an emulator/simulator — so agents in
   different worktrees don't clobber each other. Acquire a fair lock, wait in
   line when busy, and release when done; optionally hold a device for the human
-  to test and approve. Triggers: "test on the emulator", "run on device",
-  "adb install", "flutter/react-native run", "xcrun simctl", "device is busy".
+  to test and approve. Also use BEFORE any Gradle build (`./gradlew assemble…`,
+  `test`, `lint`, …): builds share one `gradle` lock so parallel agents don't
+  each start a daemon and pin the CPU. Triggers: "test on the emulator", "run on
+  device", "adb install", "flutter/react-native run", "xcrun simctl", "device is
+  busy", "gradlew", "run the unit tests", "build the APK", "run lint".
 ---
 
 # mic-lock — shared device locking for parallel agents
@@ -40,6 +43,11 @@ release — so you do *not* wrap every command. You hold the device for the task
 and work normally. If you see the block message, you haven't taken the lock yet:
 acquire it (below), don't try to work around the hook.
 
+**Gradle builds take a lock too.** Every concurrent Gradle build spins up its
+own daemon and uses every core, so any `gradlew`/`gradle` build, even plain unit
+tests or lint, needs the shared `gradle` lock. Holding a device lock doesn't
+cover it, and holding `gradle` doesn't cover a device. See "Gradle builds" below.
+
 ## Step 1 — pick the device name
 
 Every agent must use the **same name** for a device, or they won't actually
@@ -69,7 +77,7 @@ mic-lock acquire emulator-5554 --owner "checkout-flow test" --wait
 # Now run as many commands as you need — allowed because you hold the lock:
 adb -s emulator-5554 install -r app.apk
 adb -s emulator-5554 shell am start -n com.example/.MainActivity
-./gradlew connectedAndroidTest
+mic-lock with gradle --owner "checkout-flow test" -- ./gradlew connectedAndroidTest
 
 # Give it back the moment you're done — others are queued behind you:
 mic-lock release emulator-5554
@@ -86,13 +94,40 @@ while you're actively using it; **release promptly**.
 
 ```bash
 mic-lock with emulator-5554 --owner "smoke test" -- \
-  bash -c 'adb -s "$MIC_LOCK_DEVICE_ID" install -r app.apk && ./gradlew connectedAndroidTest'
+  bash -c 'adb -s "$MIC_LOCK_DEVICE_ID" install -r app.apk && mic-lock with gradle -- ./gradlew connectedAndroidTest'
 ```
 
 `with` waits its turn, heartbeats the lease while the command runs, and releases
 on exit — even on crash or Ctrl-C. The locked id is in `$MIC_LOCK_DEVICE_ID`.
 Everything after `--` is your command. Use `with` for a single step; use the
 acquire→work→release session above whenever you'll issue separate commands.
+
+## Gradle builds: the shared `gradle` lock
+
+Builds don't touch a device, but they do share the CPU. Wrap each build:
+
+```bash
+mic-lock with gradle --owner "PR-1234 unit tests" -- ./gradlew testDebugUnitTest
+```
+
+Running several builds back to back? Hold it for the batch, then release:
+
+```bash
+mic-lock acquire gradle --owner "PR-1234 checks" --wait
+./gradlew testDebugUnitTest
+./gradlew lintDebug
+mic-lock release gradle
+```
+
+Prefer `with` for builds: it frees the lock the moment the build ends, while a
+held `gradle` lock blocks every other agent's build until you release it.
+`./gradlew --stop`/`--status`/`--version` need no lock. On a big machine the
+`gradle` lock has several slots (sized from its cores and RAM), so a few builds
+may run at once. You don't need to pick a number; just wrap the build.
+
+**Device task through Gradle** (`installDebug`, `connectedCheck`): it needs
+both locks. **Take the device first, then `gradle`**, every time; one order for
+everyone is what keeps two agents from deadlocking on one lock each.
 
 ## Name yourself so `status` is readable
 
@@ -146,3 +181,5 @@ mic-lock queue emulator-5554 # the FIFO wait line for one device
 - **Hold once, work, release** for a multi-command task; `with` for a single
   command; `--until-approved` only when the human will test by hand.
 - **Release promptly** — other agents are waiting in line.
+- **Every Gradle build under `gradle`**, wrapped with `with`; device before
+  `gradle` when you need both.

@@ -155,6 +155,8 @@ mic-lock acquire ci-slot --capacity 2 --wait
    run`) **unless the agent's worktree already holds a device lock** or it's wrapped in
    `mic-lock`, and tells the agent how to fix it. Read-only checks (`adb devices`,
    `simctl list`) are allowed. This does not depend on the model choosing to comply.
+   It also gates **every Gradle build** behind one shared build lock — see
+   [Gradle builds](#gradle-builds-the-build-lock) below.
 3. **A `CLAUDE.md` rule** fixing the naming convention (lock by adb serial / simulator
    UDID) so every agent converges on the same lock name.
 
@@ -175,6 +177,72 @@ start, so restart agent sessions after running it.
 > `MIC_LOCK_ENFORCE=scoped` downgrades a would-be block to *allow* unless the project
 > opted in via `setup --project` — letting the guard be installed machine-wide but only
 > enforce in participating repos.
+
+### Gradle builds: the build lock
+
+Devices aren't the only thing parallel agents fight over. Every concurrent Gradle build
+gets its own daemon (a busy daemon can't take a second build), and each one compiles with
+all cores and a multi-GB heap. Three agents building at once on a laptop means three
+daemons, a pegged CPU, swapping, and every build slower than running them one by one.
+
+So the guard treats Gradle as one more shared resource: any `gradlew`/`gradle` invocation
+that builds (`assemble*`, `test`, `lint`, `bundle*`, a bare `./gradlew`, …) needs the
+shared **`gradle`** lock. Daemon-only commands (`--stop`, `--status`, `--version`,
+`--help`) are allowed as-is.
+
+```bash
+# One build: wrap it (waits in line, releases when it exits, even on crash)
+mic-lock with gradle --owner "PR-12 unit tests" -- ./gradlew testDebugUnitTest
+
+# A batch of builds: hold it, then give it back promptly
+mic-lock acquire gradle --owner "PR-12 checks" --wait
+./gradlew testDebugUnitTest
+./gradlew lintDebug
+mic-lock release gradle
+```
+
+A Gradle task that also drives a device (`install<Variant>`, `uninstall<Variant>`,
+`connected*`) needs **both** locks, and holding one never stands in for the other.
+**Always take the device first, then `gradle`.** One order for everyone means two agents
+can never deadlock holding one lock each:
+
+```bash
+mic-lock acquire emulator-5554 --owner "checkout test" --wait
+mic-lock with gradle --owner "checkout test" -- ./gradlew installDebug
+adb -s emulator-5554 shell am start -n com.example/.MainActivity
+mic-lock release emulator-5554
+
+# or in one go
+mic-lock with emulator-5554 -- mic-lock with gradle -- ./gradlew connectedCheck
+```
+
+**How many builds at once is sized to the machine.** The first time the `gradle` lock is
+taken, mic-lock creates it with one slot per 8 CPU cores *and* per 12 GB of RAM,
+whichever is scarcer, between 1 and 4. A typical Android build keeps about 8 cores busy,
+and its Gradle daemon, Kotlin daemon and test/lint workers take 8–12 GB between them.
+
+| Machine | Builds at once |
+|---|---|
+| 8–12 cores, 8–36 GB (most laptops) | 1 |
+| 16 cores, 32–64 GB | 2 |
+| 24 cores, 128 GB | 3 |
+| 32+ cores, 128+ GB | 4 (the auto maximum) |
+
+Tuning:
+
+| Setting | Effect |
+|---|---|
+| `MIC_LOCK_BUILD_CAPACITY=<n>` | use `n` slots instead of the detected number (no upper limit) |
+| `mic-lock config register gradle --kind semaphore --capacity <n>` | fix the slot count up front; a registered lock is never resized |
+| `MIC_LOCK_BUILD_RESOURCE=<name>` | use a different lock name than `gradle` |
+| `MIC_LOCK_BUILD_LOCK=off` | stop gating Gradle builds (device gating is unaffected) |
+
+The slot count is chosen once, when the lock is created, so it never changes under a
+running build. If you change hardware, or a `gradle` lock exists from an older
+mic-lock, re-register it with the size you want.
+
+The guard only sees commands an agent types. A build started by a script it runs
+(`./ci.sh`) or by your IDE isn't gated.
 
 **Turning it back off** — `mic-lock uninstall` reverses `setup`: it removes the skill,
 the `PreToolUse` hook and the `CLAUDE.md` rule, and purges the lock state at `~/.mic-lock`.
@@ -217,7 +285,7 @@ both optional, the lock core needs neither.
 |---|---|
 | `setup [--user\|--project [dir]] [--print]` | Install & forget: skill + enforcement hook + naming rule |
 | `uninstall [--user\|--project [dir]] [--print] [--keep-locks] [--force]` | Reverse `setup`: remove skill + hook + rule, purge lock state (aliases: `disable`, `remove`, `teardown`) |
-| `guard` | PreToolUse hook (used by `setup`); blocks unwrapped device commands |
+| `guard` | PreToolUse hook (used by `setup`); blocks unwrapped device commands and Gradle builds |
 | `acquire <res> [--wait] [--timeout <ms>] [--until-approved] [--ttl <s>]` | Take a lock; joins the FIFO queue when busy |
 | `release <res> [--token <fence>] [--force] [--reason <t>]` | Release yours, or force-release (steal) someone's |
 | `approve <res> [--slot <id>]` | Human releases an `until-approved` hold for the next agent |
