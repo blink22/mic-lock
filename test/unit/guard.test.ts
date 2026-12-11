@@ -45,6 +45,21 @@ describe("guard: blocks unwrapped device commands", () => {
   });
 });
 
+describe("guard: a read-only command does not whitelist its neighbours", () => {
+  it("blocks a mutating command chained with a read-only one", () => {
+    block("adb devices && adb install app.apk");
+    block("adb install app.apk; adb devices");
+    block("adb devices\nadb shell rm -rf /sdcard/x");
+    block("xcrun simctl list | xcrun simctl erase all");
+    block("emulator -list-avds && emulator @Pixel_6");
+  });
+  it("still allows chained read-only commands", () => {
+    allow("adb devices && adb get-state");
+    allow("xcrun simctl list; xcrun simctl list devices");
+    allow("adb logcat | grep Error");
+  });
+});
+
 describe("guard: allows safe / coordinated commands", () => {
   it("allows anything wrapped in mic-lock", () => {
     allow("mic-lock with emulator-5554 -- adb install app.apk");
