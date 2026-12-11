@@ -22,7 +22,8 @@ const WRAPPED = /(?:^|[\n;&|(]|&&|\|\|)\s*(?:sudo\s+)?(?:\w+=\S+\s+)*(?:\S*\/)?(
 const ADB = /(?:^|[\n;&|]|&&|\|\|)\s*(?:sudo\s+)?(?:\w+=\S+\s+)*(?:\S*\/)?adb(?:\s|$)/;
 /** `emulator` invoked as a command. */
 const EMULATOR = /(?:^|[\n;&|]|&&|\|\|)\s*(?:sudo\s+)?(?:\w+=\S+\s+)*(?:\S*\/)?emulator(?:\s|$)/;
-const SIMCTL = /\bxcrun\s+simctl\b|\bsimctl\b/;
+/** `simctl` (optionally via `xcrun`) invoked as a command. */
+const SIMCTL = /(?:^|[\n;&|]|&&|\|\|)\s*(?:sudo\s+)?(?:\w+=\S+\s+)*(?:xcrun(?:\s+-\S+)*\s+)?(?:\S*\/)?simctl(?:\s|$)/;
 
 /** `xcrun devicectl` (physical iPhones/iPads), or `devicectl` invoked as a command. */
 const DEVICECTL = /\bxcrun\s+devicectl\b|(?:^|[\n;&|]|&&|\|\|)\s*(?:\S*\/)?devicectl(?:\s|$)/;
@@ -36,6 +37,32 @@ const SIMCTL_READONLY = /\bsimctl\s+(list|help|getenv|get_app_container)\b/;
 const DEVICECTL_READONLY = /\bdevicectl\s+(?:list|help|--help|-h|--version|version)\b|\bdevicectl\s+device\s+info\b/;
 /** Read-only emulator flags. */
 const EMULATOR_READONLY = /\bemulator\s+(-list-avds|-version|-help|-accel-check|-webcam-list)\b/;
+
+/** Split a command line on `;`, `&`, `|` and newlines, but not inside quotes or after a backslash. */
+function splitSegments(cmd: string): string[] {
+  const segments: string[] = [];
+  let cur = "";
+  let quote = "";
+  for (let i = 0; i < cmd.length; i++) {
+    const c = cmd[i];
+    if (c === "\\" && quote !== "'" && i + 1 < cmd.length) {
+      cur += c + cmd[++i];
+      continue;
+    }
+    if (quote) {
+      if (c === quote) quote = "";
+    } else if (c === "'" || c === '"') {
+      quote = c;
+    } else if (c === ";" || c === "&" || c === "|" || c === "\n") {
+      segments.push(cur);
+      cur = "";
+      continue;
+    }
+    cur += c;
+  }
+  segments.push(cur);
+  return segments;
+}
 
 /** Higher-level commands that drive a real device/emulator/simulator. */
 const MOBILE_RUN: RegExp[] = [
@@ -87,14 +114,20 @@ export function evaluateGuard(
   if (cmd.trim() === "") return { block: false };
   if (WRAPPED.test(cmd)) return { block: false };
 
+  // The read-only allowance is judged per command: `adb devices && adb install x`
+  // must not pass just because one segment is a harmless `adb devices`.
+  const segments = splitSegments(cmd);
   const wouldBlock =
     // Device-driving build/run tools.
     MOBILE_RUN.some((re) => re.test(cmd)) ||
     // Raw simctl / adb / emulator, unless a read-only subcommand or flag.
-    (SIMCTL.test(cmd) && !SIMCTL_READONLY.test(cmd)) ||
-    (DEVICECTL.test(cmd) && !DEVICECTL_READONLY.test(cmd)) ||
-    (ADB.test(cmd) && !ADB_READONLY.test(cmd)) ||
-    (EMULATOR.test(cmd) && !EMULATOR_READONLY.test(cmd));
+    segments.some(
+      (seg) =>
+        (SIMCTL.test(seg) && !SIMCTL_READONLY.test(seg)) ||
+        (DEVICECTL.test(seg) && !DEVICECTL_READONLY.test(seg)) ||
+        (ADB.test(seg) && !ADB_READONLY.test(seg)) ||
+        (EMULATOR.test(seg) && !EMULATOR_READONLY.test(seg)),
+    );
 
   if (!wouldBlock) return { block: false };
 
