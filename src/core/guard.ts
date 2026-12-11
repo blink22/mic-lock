@@ -82,13 +82,19 @@ export function evaluateGuard(
   if (cmd.trim() === "") return { block: false };
   if (WRAPPED.test(cmd)) return { block: false };
 
+  // The read-only allowance is judged per command: `adb devices && adb install x`
+  // must not pass just because one segment is a harmless `adb devices`.
+  const segments = cmd.split(/\n|&&|\|\||[;&|]/);
   const wouldBlock =
     // Device-driving build/run tools.
     MOBILE_RUN.some((re) => re.test(cmd)) ||
     // Raw simctl / adb / emulator, unless a read-only subcommand or flag.
-    (SIMCTL.test(cmd) && !SIMCTL_READONLY.test(cmd)) ||
-    (ADB.test(cmd) && !ADB_READONLY.test(cmd)) ||
-    (EMULATOR.test(cmd) && !EMULATOR_READONLY.test(cmd));
+    segments.some(
+      (seg) =>
+        (SIMCTL.test(seg) && !SIMCTL_READONLY.test(seg)) ||
+        (ADB.test(seg) && !ADB_READONLY.test(seg)) ||
+        (EMULATOR.test(seg) && !EMULATOR_READONLY.test(seg)),
+    );
 
   if (!wouldBlock) return { block: false };
 
