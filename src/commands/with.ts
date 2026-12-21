@@ -9,6 +9,8 @@ import { notify } from "../events/notify.js";
 import { describeOwner } from "../core/identity.js";
 import { ExitCode } from "../util/exitcodes.js";
 import type { AcquireOptions } from "../core/lock.js";
+import { withBuildShape } from "../core/buildcap.js";
+import { buildResourceName } from "./guard.js";
 
 interface WithCliOptions {
   wait?: boolean; // --no-wait => false
@@ -53,6 +55,8 @@ export async function withAction(
   };
   if (g.owner) acquireOpts.label = g.owner;
   if (options.timeout) acquireOpts.timeoutMs = Number(options.timeout);
+  // The shared build lock is sized for this machine when first created.
+  Object.assign(acquireOpts, withBuildShape(resource, buildResourceName(), acquireOpts));
   // `with` always takes a lease and heartbeats it below, so a crash (even
   // SIGKILL) frees the device once the lease expires. until-approved holds
   // deliberately stay put for the human instead.

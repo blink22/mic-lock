@@ -32,8 +32,18 @@ For a single command, wrap just it (auto-releases on exit):
 
 Find <device> with \`mic-lock discover\` and lock the adb serial / simulator UDID
 (e.g. emulator-5554) so every agent converges on the same lock — and check its
-state there first: never reboot an emulator already shown booted/booting. A
-PreToolUse hook (\`mic-lock guard\`) enforces this.
+state there first: never reboot an emulator already shown booted/booting.
+
+Gradle builds are shared too: every concurrent build gets its own daemon and
+saturates the CPU, so any \`gradlew\`/\`gradle\` build (assemble, test, lint, …)
+takes the shared \`gradle\` lock:
+
+    mic-lock with gradle --owner "<short task>" -- ./gradlew <tasks>
+
+A device task through Gradle (\`installDebug\`, \`connectedCheck\`) needs both:
+take the device first, then \`gradle\` — one order for everyone, so no deadlocks.
+
+A PreToolUse hook (\`mic-lock guard\`) enforces this.
 `;
 
 export interface HookEntry {
