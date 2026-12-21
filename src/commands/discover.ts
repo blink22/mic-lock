@@ -6,6 +6,7 @@ import { describeOwner } from "../core/identity.js";
 interface DiscoverCliOptions {
   adb?: boolean;
   simctl?: boolean;
+  devicectl?: boolean;
 }
 
 export async function discoverAction(
@@ -16,6 +17,7 @@ export async function discoverAction(
   const result = discoverDevices({
     ...(options.adb ? { adb: true } : {}),
     ...(options.simctl ? { simctl: true } : {}),
+    ...(options.devicectl ? { devicectl: true } : {}),
   });
 
   const annotated = result.devices.map((d) => {

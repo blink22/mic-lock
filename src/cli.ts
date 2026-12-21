@@ -118,7 +118,8 @@ function buildProgram(): Command {
   common(program.command("discover"))
     .description("Discover Android/iOS devices and show their lock state")
     .option("--adb", "only probe Android (adb)")
-    .option("--simctl", "only probe iOS (xcrun simctl)")
+    .option("--simctl", "only probe iOS simulators (xcrun simctl)")
+    .option("--devicectl", "only probe physical iPhones/iPads (xcrun devicectl)")
     .action(discoverAction);
 
   common(program.command("setup"))

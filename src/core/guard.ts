@@ -24,11 +24,16 @@ const ADB = /(?:^|[\n;&|]|&&|\|\|)\s*(?:sudo\s+)?(?:\w+=\S+\s+)*(?:\S*\/)?adb(?:
 const EMULATOR = /(?:^|[\n;&|]|&&|\|\|)\s*(?:sudo\s+)?(?:\w+=\S+\s+)*(?:\S*\/)?emulator(?:\s|$)/;
 const SIMCTL = /\bxcrun\s+simctl\b|\bsimctl\b/;
 
+/** `xcrun devicectl` (physical iPhones/iPads), or `devicectl` invoked as a command. */
+const DEVICECTL = /\bxcrun\s+devicectl\b|(?:^|[\n;&|]|&&|\|\|)\s*(?:\S*\/)?devicectl(?:\s|$)/;
+
 /** Read-only adb subcommands that don't need exclusive access. */
 const ADB_READONLY =
   /\badb(?:\s+-\S+|\s+-s\s+\S+)*\s+(devices|version|--version|help|get-state|get-serialno|wait-for-device|start-server|kill-server|logcat|bugreport)\b/;
 /** Read-only simctl subcommands. */
 const SIMCTL_READONLY = /\bsimctl\s+(list|help|getenv|get_app_container)\b/;
+/** Read-only devicectl subcommands: listing devices and `device info …` (apps, processes, details). */
+const DEVICECTL_READONLY = /\bdevicectl\s+(?:list|help|--help|-h|--version|version)\b|\bdevicectl\s+device\s+info\b/;
 /** Read-only emulator flags. */
 const EMULATOR_READONLY = /\bemulator\s+(-list-avds|-version|-help|-accel-check|-webcam-list)\b/;
 
@@ -87,6 +92,7 @@ export function evaluateGuard(
     MOBILE_RUN.some((re) => re.test(cmd)) ||
     // Raw simctl / adb / emulator, unless a read-only subcommand or flag.
     (SIMCTL.test(cmd) && !SIMCTL_READONLY.test(cmd)) ||
+    (DEVICECTL.test(cmd) && !DEVICECTL_READONLY.test(cmd)) ||
     (ADB.test(cmd) && !ADB_READONLY.test(cmd)) ||
     (EMULATOR.test(cmd) && !EMULATOR_READONLY.test(cmd));
 
