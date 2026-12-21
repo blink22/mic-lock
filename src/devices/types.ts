@@ -22,6 +22,6 @@ export interface DiscoveredDevice {
 
 export interface DiscoverResult {
   devices: DiscoveredDevice[];
-  sources: { adb: boolean; simctl: boolean };
+  sources: { adb: boolean; simctl: boolean; devicectl: boolean };
   warnings: string[];
 }

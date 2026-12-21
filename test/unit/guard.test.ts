@@ -25,6 +25,14 @@ describe("guard: blocks unwrapped device commands", () => {
     block("xcrun simctl boot ABC-123");
     block("xcrun simctl install booted app.app");
   });
+  it("blocks devicectl actions on a physical iPhone", () => {
+    block("xcrun devicectl device install app --device 00008101-000A1B2C3D4E001E App.app");
+    block("xcrun devicectl device process launch --device 00008101-000A1B2C3D4E001E com.x.app");
+    block("xcrun devicectl device copy from --device ABC --domain-type appDataContainer --source x --destination y");
+    block("xcrun devicectl manage pair --device ABC");
+    block("devicectl device reboot --device ABC");
+    block("xcodebuild test -destination 'platform=iOS,id=00008101-000A1B2C3D4E001E'");
+  });
   it("blocks mobile build/run tools", () => {
     block("flutter run");
     block("npx react-native run-android");
@@ -64,6 +72,14 @@ describe("guard: allows safe / coordinated commands", () => {
     allow("adb -s emulator-5554 logcat");
     allow("xcrun simctl list");
     allow("emulator -list-avds");
+    allow("xcrun devicectl list devices");
+    allow("xcrun devicectl list devices --json-output /tmp/d.json");
+    allow("xcrun devicectl device info apps --device ABC");
+    allow("xcrun devicectl --version");
+  });
+  it("allows devicectl only as text, not the command", () => {
+    allow("cat src/devices/devicectl.ts");
+    allow("grep -rn devicectl src");
   });
   it("allows non-device commands", () => {
     allow("echo hello");
@@ -84,6 +100,7 @@ describe("guard: lock-aware session (deps.hasActiveHold)", () => {
     expect(evaluateGuard("Bash", "adb -s emulator-5554 install app.apk", held).block).toBe(false);
     expect(evaluateGuard("Bash", "./gradlew connectedAndroidTest", held).block).toBe(false);
     expect(evaluateGuard("Bash", "xcrun simctl boot ABC-123", held).block).toBe(false);
+    expect(evaluateGuard("Bash", "xcrun devicectl device install app --device ABC App.app", held).block).toBe(false);
   });
 
   it("still blocks a device command when no lock is held", () => {
