@@ -151,12 +151,12 @@ mic-lock acquire ci-slot --capacity 2 --wait
    + `approve` when you want to test by hand.
 2. **A PreToolUse hook (`mic-lock guard`)** — *enforcement*. It **blocks** any Bash
    command that touches a shared device (`adb install/shell/push`, `emulator` boot,
-   `xcrun simctl`, `gradlew connected*`, `xcodebuild test`, `flutter`/`react-native`/`expo
-   run`) **unless the agent's worktree already holds a device lock** or it's wrapped in
+   `xcrun simctl`, `xcrun devicectl device …` (physical iPhones), `gradlew connected*`,
+   `xcodebuild test`, `flutter`/`react-native`/`expo run`) **unless the agent's worktree already holds a device lock** or it's wrapped in
    `mic-lock`, and tells the agent how to fix it. Read-only checks (`adb devices`,
-   `simctl list`) are allowed. This does not depend on the model choosing to comply.
+   `simctl list`, `devicectl list`, `devicectl device info`) are allowed. This does not depend on the model choosing to comply.
 3. **A `CLAUDE.md` rule** fixing the naming convention (lock by adb serial / simulator
-   UDID) so every agent converges on the same lock name.
+   or iPhone UDID) so every agent converges on the same lock name.
 
 ```bash
 mic-lock setup                # this machine, all projects  (writes ~/.claude/)
@@ -206,8 +206,9 @@ npm run build
 npm link          # puts `mic-lock` (and `mlk`) on your PATH
 ```
 
-Requires Node ≥ 18. Android discovery uses `adb`; iOS discovery uses `xcrun simctl` —
-both optional, the lock core needs neither.
+Requires Node ≥ 18. Android discovery uses `adb`; iOS discovery uses `xcrun simctl`
+(simulators) and `xcrun devicectl` (physical iPhones/iPads, listed by hardware UDID) —
+all optional, the lock core needs none of them.
 
 </details>
 
@@ -225,7 +226,7 @@ both optional, the lock core needs neither.
 | `status [res] [--watch]` | Holders, wait queues, pending approvals (live with `--watch`) |
 | `watch [res] [--events <t,…>]` | Stream lock events as they happen |
 | `queue <res>` | The FIFO wait line for one device |
-| `discover [--adb] [--simctl]` | List real Android/iOS devices + their lock state |
+| `discover [--adb] [--simctl] [--devicectl]` | List real Android/iOS devices + their lock state |
 | `list [--devices]` | List registered resources (and optionally devices) |
 | `verify <res> --token <fence>` | Assert your fence still owns the lock (exit 12 if not) |
 | `gc [res]` | Reclaim stale locks, prune dead waiters, sweep tombstones |
